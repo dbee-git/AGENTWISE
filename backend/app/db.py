@@ -4,6 +4,9 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, DeclarativeBase
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "sqlite:///./agentwise.db")
+DATABASE_URL = DATABASE_URL.strip().strip("'\"")
+if DATABASE_URL.startswith("DATABASE_URL="):
+    DATABASE_URL = DATABASE_URL.split("=", 1)[1].strip().strip("'\"")
 # Neon/Render hand out postgres:// ; SQLAlchemy wants postgresql+psycopg://
 if DATABASE_URL.startswith("postgres://"):
     DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql+psycopg://", 1)

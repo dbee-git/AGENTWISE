@@ -1,4 +1,5 @@
 import os
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, DeclarativeBase
 
@@ -8,6 +9,12 @@ if DATABASE_URL.startswith("postgres://"):
     DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql+psycopg://", 1)
 elif DATABASE_URL.startswith("postgresql://"):
     DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+psycopg://", 1)
+
+# psycopg builds on some hosts reject channel_binding; sslmode=require is enough
+if DATABASE_URL.startswith("postgresql"):
+    _u = urlparse(DATABASE_URL)
+    _q = [(k, v) for k, v in parse_qsl(_u.query) if k != "channel_binding"]
+    DATABASE_URL = urlunparse(_u._replace(query=urlencode(_q)))
 
 connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
 engine = create_engine(DATABASE_URL, connect_args=connect_args, pool_pre_ping=True)

@@ -11,13 +11,16 @@ eval run never hard-fails because a judge key is absent/rate-limited.
 import json
 import os
 import statistics
+import time
+import urllib.error
 import urllib.request
 
 from .evals import mock_judge
 
 JUDGE_PROMPT = (
     "You are a strict evaluator. Compare OUTPUT against EXPECTED. "
-    "Reply with ONLY JSON: {\"score\": <0..1>, \"reason\": \"<one short sentence>\"}. "
+    # Doubled braces: literal JSON braces must survive str.format().
+    "Reply with ONLY JSON: {{\"score\": <0..1>, \"reason\": \"<one short sentence>\"}}. "
     "Score 1 = fully satisfies expected, 0 = wrong/unsupported/empty.\n"
     "EXPECTED: {expected}\nOUTPUT: {output}"
 )
@@ -27,8 +30,10 @@ def judge_config() -> dict:
     provider = os.environ.get("JUDGE_PROVIDER", "mock").strip().lower()
     key = (os.environ.get("JUDGE_API_KEY")
            or os.environ.get("GEMINI_API_KEY" if provider == "gemini" else "GROQ_API_KEY", ""))
+    # gemini-2.0-flash was retired (free-tier quota zeroed / 404 in 2026);
+    # default to a current free-tier Flash model, overridable via JUDGE_MODEL.
     model = os.environ.get("JUDGE_MODEL", "").strip() or (
-        "gemini-2.0-flash" if provider == "gemini" else "llama-3.3-70b-versatile")
+        "gemini-3.6-flash" if provider == "gemini" else "llama-3.3-70b-versatile")
     return {"provider": provider, "model": model, "key_present": bool(key), "_key": key}
 
 
@@ -41,27 +46,69 @@ def _parse_judge_json(text: str) -> tuple[float, str]:
     return round(score, 3), str(data.get("reason", ""))[:300]
 
 
-def _call_provider(cfg: dict, prompt: str, timeout: float = 20.0) -> str:
+def _provider_error(provider: str, exc: urllib.error.HTTPError) -> RuntimeError:
+    """Surface provider status/message (never the key) for diagnosable fallback."""
+    detail = ""
+    try:
+        payload = json.loads(exc.read().decode("utf-8", "replace"))
+        err = payload.get("error") or {}
+        detail = str(err.get("message") or err.get("status") or "")[:240]
+    except Exception:
+        detail = ""
+    return RuntimeError(f"{provider} HTTP {exc.code}" + (f": {detail}" if detail else ""))
+
+
+def _post_json(provider: str, url: str, body: dict, headers: dict,
+               timeout: float) -> dict:
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers)
+    last_exc: Exception | None = None
+    for attempt in range(3):  # brief backoff on rate-limit / transient 5xx
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read())
+        except urllib.error.HTTPError as exc:
+            err = _provider_error(provider, exc)
+            last_exc = err
+            if exc.code not in (429, 500, 502, 503) or attempt == 2:
+                raise err from None
+            time.sleep(2 * (attempt + 1) ** 2)  # 2s, then 8s
+        except (urllib.error.URLError, TimeoutError) as exc:
+            last_exc = RuntimeError(f"{provider} network error: {exc}")
+            if attempt == 2:
+                raise last_exc from None
+            time.sleep(2 * (attempt + 1) ** 2)
+    raise last_exc or RuntimeError(f"{provider} request failed")
+
+
+def _call_provider(cfg: dict, prompt: str, timeout: float = 30.0) -> str:
     if cfg["provider"] == "gemini":
         url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
                f"{cfg['model']}:generateContent")
         body = {"contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {"temperature": 0}}
+                "generationConfig": {"temperature": 0,
+                                     "responseMimeType": "application/json"}}
         headers = {"Content-Type": "application/json", "x-goog-api-key": cfg["_key"]}
-        req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers)
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read())
-        return data["candidates"][0]["content"]["parts"][0]["text"]
+        data = _post_json("gemini", url, body, headers, timeout)
+        candidates = data.get("candidates") or []
+        parts = (candidates[0].get("content") or {}).get("parts") if candidates else None
+        text = "".join(p.get("text", "") for p in parts or [])
+        if not text:
+            feedback = data.get("promptFeedback") or {}
+            raise RuntimeError(
+                f"gemini returned no candidate text (promptFeedback={feedback})"[:280])
+        return text
     if cfg["provider"] == "groq":
         url = "https://api.groq.com/openai/v1/chat/completions"
         body = {"model": cfg["model"], "temperature": 0,
                 "messages": [{"role": "user", "content": prompt}]}
         headers = {"Content-Type": "application/json",
                    "Authorization": f"Bearer {cfg['_key']}"}
-        req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers)
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read())
-        return data["choices"][0]["message"]["content"]
+        data = _post_json("groq", url, body, headers, timeout)
+        choices = data.get("choices") or []
+        text = ((choices[0].get("message") or {}).get("content") if choices else "") or ""
+        if not text:
+            raise RuntimeError("groq returned no choice text")
+        return text
     raise ValueError(f"unknown judge provider {cfg['provider']!r}")
 
 
@@ -76,7 +123,8 @@ def judge(output: str, expected: str, mode: str = "mock") -> tuple[float, str]:
                 return score, f"{cfg['provider']} judge ({cfg['model']}): {reason}"
             except Exception as exc:  # labelled fallback, never fail the run
                 score, note = mock_judge(output, expected)
-                return score, f"external judge unavailable ({type(exc).__name__}); fallback — {note}"
+                reason = str(exc)[:280] or type(exc).__name__
+                return score, f"external judge unavailable ({reason}); fallback — {note}"
         score, note = mock_judge(output, expected)
         return score, f"external judge not configured (set JUDGE_PROVIDER + key); fallback — {note}"
     return mock_judge(output, expected)

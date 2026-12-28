@@ -242,3 +242,26 @@ def test_llmops_analytics_calibration_failure_report_and_export():
     other = register("llmops-other@example.com", "Other WS")
     assert client.get(f"/workspaces/{ws}/analytics",
                       headers=auth(other["token"])).status_code == 404
+
+
+def test_external_judge_default_model_and_error_surfacing(monkeypatch):
+    import io
+    import urllib.error
+
+    from app import llmops
+
+    monkeypatch.setenv("JUDGE_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key-not-real")
+    monkeypatch.delenv("JUDGE_MODEL", raising=False)
+    monkeypatch.delenv("JUDGE_API_KEY", raising=False)
+    assert llmops.judge_config()["model"] == "gemini-3.6-flash"
+
+    def fake_urlopen(req, timeout=None):
+        body = io.BytesIO(b'{"error":{"code":404,"message":"model not found","status":"NOT_FOUND"}}')
+        raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, body)
+
+    monkeypatch.setattr(llmops.urllib.request, "urlopen", fake_urlopen)
+    score, note = llmops.judge("PPDA regains", "PPDA regains", "external")
+    assert score == 1.0  # labelled mock fallback still scores
+    assert "gemini HTTP 404: model not found" in note
+    assert "test-key-not-real" not in note

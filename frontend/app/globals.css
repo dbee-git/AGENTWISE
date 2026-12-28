@@ -80,3 +80,26 @@ h1,h2,h3,.logo,.stat b{font-family:'Bricolage Grotesque',Figtree,sans-serif;lett
 .hero h1{font-weight:760}
 label,th,.tagline,.badge,.pill{font-family:'IBM Plex Mono',ui-monospace,monospace}
 .mono{font-family:'IBM Plex Mono',ui-monospace,monospace}
+
+/* Distinctive editorial pass: display type carries the UI, mono carries data */
+@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&display=swap');
+body{font-size:15.5px;line-height:1.55}
+.logo{font-size:25px;font-weight:800;letter-spacing:-.01em}
+.tagline{font-size:11px;line-height:1.5}
+.navbtn{font-family:'Bricolage Grotesque',sans-serif;font-size:16.5px;font-weight:620;padding:11px 13px;border-radius:8px}
+.btn{font-family:'Bricolage Grotesque',sans-serif;font-size:15.5px;font-weight:700;border-radius:10px;padding:11px 20px}
+h1{font-size:38px;font-weight:780}
+h2{font-size:24px;font-weight:720}
+.hero{padding:84px 24px}
+.hero h1{font-size:clamp(46px,7vw,76px);font-weight:780;letter-spacing:-.025em}
+.hero h1 em{font-family:'Instrument Serif',serif;font-style:italic;font-weight:400;letter-spacing:0}
+.card,.panel,.feature{border-radius:12px}
+.card{padding:22px}
+.stat b{font-size:38px;font-weight:780}
+.stat span{font-family:'IBM Plex Mono',monospace;font-size:11.5px;text-transform:uppercase;letter-spacing:.05em}
+td{padding:13px 10px}
+th{font-size:10.5px;letter-spacing:.09em}
+.sidebar{padding:28px 18px}
+.main{padding:36px 40px 72px}
+.sub{font-size:16px}
+input,select,textarea{border-radius:8px;padding:11px 13px}

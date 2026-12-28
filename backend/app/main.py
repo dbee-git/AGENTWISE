@@ -33,9 +33,15 @@ async def lifespan(_app):
 
 app = FastAPI(title="AGENTWISE API", version="0.1.0", lifespan=lifespan,
               description="LLM agent evaluation & observability. Demo data is synthetic and labelled.")
+_DEFAULT_CORS_ORIGINS = "https://agentwise-seven.vercel.app,http://localhost:3000"
+_cors_origins = [
+    origin.strip()
+    for origin in os.environ.get("CORS_ORIGINS", _DEFAULT_CORS_ORIGINS).split(",")
+    if origin.strip() and origin.strip() != "*"
+] or _DEFAULT_CORS_ORIGINS.split(",")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=os.environ.get("CORS_ORIGINS", "http://localhost:3000").split(","),
+    allow_origins=_cors_origins,
     allow_credentials=True, allow_methods=["*"], allow_headers=["*"],
 )
 

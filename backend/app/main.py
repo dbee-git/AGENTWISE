@@ -16,7 +16,10 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .db import Base, SessionLocal, engine, get_db
-from .evals import DEMO_CASES, DEMO_TRACES, demo_agent_answer, mock_judge, run_checks
+from .evals import DEMO_CASES, DEMO_TRACES, demo_agent_answer, run_checks
+from .llmops import (calibration_report, failure_categories, failure_report,
+                     failure_report_markdown, judge, otel_export, run_analytics,
+                     trace_analytics)
 from .models import (ApiKey, Dataset, DatasetCase, EvalResult, EvalRun,
                      Membership, Review, Trace, User, Workspace, now)
 from .security import (create_token, decode_token, hash_api_key, hash_password,
@@ -124,7 +127,7 @@ class EvalRunIn(BaseModel):
     agent_name: str = "demo-scout"
     agent_version: str = "v1"
     mode: str = "demo_agent"  # demo_agent | outputs
-    judge_mode: str = "mock"  # none | mock
+    judge_mode: str = "mock"  # none | mock | external
     outputs: dict = {}  # case_id -> {output, latency_ms, cost_usd}
     sync: bool = False
 
@@ -502,8 +505,8 @@ def execute_run(run_id: str, outputs: dict | None = None):
             case_passed = all(c["passed"] for c in check_results)
             score = (sum(c["passed"] for c in check_results) / len(check_results)) if check_results else 0
             judge_score, judge_note = (None, "")
-            if run.judge_mode == "mock":
-                judge_score, judge_note = mock_judge(output, case.expected)
+            if run.judge_mode in ("mock", "external"):
+                judge_score, judge_note = judge(output, case.expected, run.judge_mode)
             result = EvalResult(run_id=run.id, workspace_id=run.workspace_id, case_id=case.id,
                                 output_text=output, passed=case_passed, score=round(score, 3),
                                 check_results=check_results, judge_score=judge_score,
@@ -558,8 +561,8 @@ def create_eval_run(workspace_id: str, body: EvalRunIn, background: BackgroundTa
     _get_dataset(db, workspace_id, body.dataset_id)
     if body.mode not in ("demo_agent", "outputs"):
         raise HTTPException(422, "mode must be demo_agent or outputs")
-    if body.judge_mode not in ("none", "mock"):
-        raise HTTPException(422, "judge_mode must be none or mock (external judge is an interface stub)")
+    if body.judge_mode not in ("none", "mock", "external"):
+        raise HTTPException(422, "judge_mode must be none, mock or external")
     run = EvalRun(workspace_id=workspace_id, dataset_id=body.dataset_id,
                   name=body.name or f"{body.agent_name} {body.agent_version} eval",
                   agent_name=body.agent_name, agent_version=body.agent_version,
@@ -605,6 +608,7 @@ def get_eval_run(workspace_id: str, run_id: str, user: User = Depends(current_us
         "id": r.id, "case_id": r.case_id, "output": r.output_text, "passed": r.passed,
         "score": r.score, "check_results": r.check_results, "judge_score": r.judge_score,
         "judge_note": r.judge_note, "latency_ms": r.latency_ms, "cost_usd": r.cost_usd,
+        "failure_categories": failure_categories(r.check_results or [], r.judge_score),
     } for r in results]
     return payload
 
@@ -675,6 +679,60 @@ def update_review(workspace_id: str, review_id: str, body: ReviewIn,
     review.reviewer_id = user.id
     db.commit()
     return {"id": review.id, "status": review.status, "note": review.note}
+
+
+
+# --- LLMOps: analytics, calibration, failure report, trace export -----------------
+@app.get("/workspaces/{workspace_id}/analytics")
+def analytics(workspace_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    membership(db, workspace_id, user)
+    traces = db.scalars(select(Trace).where(Trace.workspace_id == workspace_id)).all()
+    runs = db.scalars(select(EvalRun).where(EvalRun.workspace_id == workspace_id)
+                      .order_by(EvalRun.created_at.desc())).all()
+    return {"traces": trace_analytics(list(traces)), "eval_runs": run_analytics(list(runs))}
+
+
+@app.get("/workspaces/{workspace_id}/judge/calibration")
+def judge_calibration(workspace_id: str, mode: str = "mock", threshold: float = 0.5,
+                      user: User = Depends(current_user), db: Session = Depends(get_db)):
+    membership(db, workspace_id, user)
+    if mode not in ("mock", "external"):
+        raise HTTPException(422, "mode must be mock or external")
+    return calibration_report(mode, threshold)
+
+
+@app.get("/workspaces/{workspace_id}/eval-runs/{run_id}/failure-report")
+def get_failure_report(workspace_id: str, run_id: str, format: str = "json",
+                       user: User = Depends(current_user), db: Session = Depends(get_db)):
+    membership(db, workspace_id, user)
+    run = _get_run(db, workspace_id, run_id)
+    results = db.scalars(select(EvalResult).where(EvalResult.run_id == run_id)
+                         .order_by(EvalResult.created_at)).all()
+    cases = {c.id: c for c in db.scalars(select(DatasetCase)
+                                         .where(DatasetCase.dataset_id == run.dataset_id))}
+    rows = [{"case_id": r.case_id, "input": cases[r.case_id].input_text if r.case_id in cases else "",
+             "output": r.output_text, "passed": r.passed, "score": r.score,
+             "check_results": r.check_results, "judge_score": r.judge_score,
+             "judge_note": r.judge_note, "latency_ms": r.latency_ms, "cost_usd": r.cost_usd}
+            for r in results]
+    report = failure_report(run_payload(run), rows)
+    if format == "markdown":
+        from fastapi.responses import PlainTextResponse
+        return PlainTextResponse(failure_report_markdown(report), media_type="text/markdown")
+    return report
+
+
+@app.get("/workspaces/{workspace_id}/trace-export")
+def export_traces(workspace_id: str, format: str = "otel", limit: int = Query(500, le=2000),
+                  user: User = Depends(current_user), db: Session = Depends(get_db)):
+    membership(db, workspace_id, user)
+    traces = list(db.scalars(select(Trace).where(Trace.workspace_id == workspace_id)
+                             .order_by(Trace.created_at.desc()).limit(limit)).all())
+    if format == "otel":
+        return otel_export(traces)
+    if format == "json":
+        return {"traces": [trace_payload(t) for t in traces]}
+    raise HTTPException(422, "format must be otel or json")
 
 
 # --- overview & demo ---------------------------------------------------------------

@@ -204,3 +204,41 @@ def test_eval_with_supplied_outputs():
         "outputs": {case["id"]: {"output": "Paris", "latency_ms": 50, "cost_usd": 0.0005}}},
         headers=auth(owner["token"])).json()
     assert run["status"] == "completed" and run["pass_rate"] == 1.0
+
+
+def test_llmops_analytics_calibration_failure_report_and_export():
+    demo = client.post("/demo/seed").json()
+    token, ws, ds = demo["token"], demo["workspace"]["id"], demo["dataset_id"]
+    run = client.post(f"/workspaces/{ws}/eval-runs", json={
+        "dataset_id": ds, "agent_version": "v1", "sync": True, "judge_mode": "external"},
+        headers=auth(token)).json()
+    assert run["status"] == "completed"  # external w/o key falls back, labelled
+    detail = client.get(f"/workspaces/{ws}/eval-runs/{run['id']}", headers=auth(token)).json()
+    assert all("fallback" in r["judge_note"] or "judge" in r["judge_note"]
+               for r in detail["results"])
+    assert any(r["failure_categories"] for r in detail["results"] if not r["passed"])
+
+    analytics = client.get(f"/workspaces/{ws}/analytics", headers=auth(token)).json()
+    assert analytics["traces"]["overall"]["count"] == 4
+    assert analytics["traces"]["overall"]["total_tokens"] > 0
+    assert "p95_latency_ms" in analytics["traces"]["overall"]
+    assert analytics["eval_runs"]["completed_runs"] >= 1
+
+    cal = client.get(f"/workspaces/{ws}/judge/calibration", headers=auth(token)).json()
+    assert cal["cases"] == 16 and 0 < cal["agreement"] < 1  # hard cases disagree
+    assert sum(cal["confusion"].values()) == 16
+
+    report = client.get(f"/workspaces/{ws}/eval-runs/{run['id']}/failure-report",
+                        headers=auth(token)).json()
+    assert report["failed_cases"] == 8 - run["passed_cases"] and report["taxonomy"]
+    md = client.get(f"/workspaces/{ws}/eval-runs/{run['id']}/failure-report?format=markdown",
+                    headers=auth(token))
+    assert "failure report" in md.text and "taxonomy" in md.text
+
+    otel = client.get(f"/workspaces/{ws}/trace-export?format=otel", headers=auth(token)).json()
+    spans = otel["resourceSpans"][0]["scopeSpans"][0]["spans"]
+    assert len(spans) == 4 and spans[0]["attributes"]
+    # isolation: other user cannot read analytics
+    other = register("llmops-other@example.com", "Other WS")
+    assert client.get(f"/workspaces/{ws}/analytics",
+                      headers=auth(other["token"])).status_code == 404

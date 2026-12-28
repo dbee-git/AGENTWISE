@@ -2,13 +2,17 @@
 
 Know if your agent is actually good, what broke between versions, and what each run costs.
 
-AGENTWISE ingests agent traces, runs golden-dataset evals (deterministic checks + a clearly
-labelled mock judge), diffs two runs for regressions, and queues failures for human review.
+AGENTWISE ingests agent traces, runs golden-dataset evals (deterministic checks + mock or real LLM judge),
+diffs two runs for regressions, tracks cost/latency, and queues failures for human review.
 Built by Thiphees Priyan R as a production-style full-stack AI platform.
 
 > **Honest labelling:** the one-click demo uses a synthetic football-scout agent and seeded
 > demo data with intentional v1 failures. There are no fake customers and no invented metrics.
 > The "mock judge" is keyword overlap, not an LLM, and is labelled as such everywhere it appears.
+> A real judge (Gemini/Groq free tier) plugs in via env vars; without a key it falls back to
+> the labelled mock. Mock-judge calibration vs hand labels: **75% agreement (12/16)** on the
+> built-in calibration set, including hard paraphrase/keyword-stuffing cases it gets wrong —
+> that gap is exactly why calibration is measured before trusting any judge.
 
 ## Features
 
@@ -20,7 +24,18 @@ Built by Thiphees Priyan R as a production-style full-stack AI platform.
 - **Datasets** — create, add cases (input, expected, checks), import JSON or CSV.
 - **Eval runs** — async via Redis worker when `REDIS_URL` is set, in-process fallback otherwise.
   Deterministic checks: exact, contains, not-contains, regex, JSON-valid, latency and cost
-  thresholds. Optional mock judge with a documented interface for a real LLM judge.
+  thresholds. Judge modes: `none` / `mock` (keyword overlap, labelled) / `external`
+  (Gemini or Groq free-tier via `JUDGE_PROVIDER` + key env vars, labelled mock fallback).
+- **Judge calibration** — agreement / precision / recall / confusion vs a 16-case
+  hand-labelled set (`GET /workspaces/{id}/judge/calibration`), hard cases included.
+- **Cost/latency analytics** — per agent-version p50/p95 latency, tokens, cost, error rate
+  (`GET /workspaces/{id}/analytics`), shown on the overview dashboard.
+- **Failure taxonomy + report** — failures categorised (content mismatch, format, latency,
+  cost, unsupported claim, low judge score); exportable JSON/Markdown report per run.
+- **CI eval gate** — `backend/scripts/eval_gate.py` fails CI if golden-set pass rate < 90%
+  or judge calibration agreement < 75%.
+- **OTel-style trace export** — `GET /workspaces/{id}/trace-export?format=otel|json`,
+  OpenTelemetry-shaped spans, no paid collector needed.
 - **Regression compare** — pass-rate / score / latency / cost deltas, newly failing and newly
   passing cases named with both outputs.
 - **Human review queue** — failed cases auto-queued; approve / reject / annotate.
@@ -88,6 +103,10 @@ POST /ingest/traces            (X-API-Key)       trace ingestion, rate-limited
 GET  /workspaces/{id}/traces|datasets|eval-runs|reviews|overview
 POST /workspaces/{id}/eval-runs                  {dataset_id, agent_version, sync?}
 GET  /workspaces/{id}/compare?run_a=&run_b=      regression diff
+GET  /workspaces/{id}/analytics                  cost/latency/token aggregates
+GET  /workspaces/{id}/judge/calibration          judge vs human labels
+GET  /workspaces/{id}/eval-runs/{id}/failure-report?format=json|markdown
+GET  /workspaces/{id}/trace-export?format=otel|json
 PATCH /workspaces/{id}/reviews/{id}              approve / reject / annotate
 ```
 

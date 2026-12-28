@@ -34,6 +34,7 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
 
   const [overview, setOverview] = useState<Any | null>(null);
+  const [analytics, setAnalytics] = useState<Any | null>(null);
   const [traces, setTraces] = useState<Any[]>([]);
   const [datasets, setDatasets] = useState<Any[]>([]);
   const [runs, setRuns] = useState<Any[]>([]);
@@ -73,7 +74,7 @@ export default function Home() {
   const refresh = useCallback(async () => {
     if (!token || !workspace) return;
     const ws = workspace.id;
-    const [ov, tr, ds, rn, rv, ky, mb] = await Promise.all([
+    const [ov, tr, ds, rn, rv, ky, mb, an] = await Promise.all([
       api(`/workspaces/${ws}/overview`, token),
       api(`/workspaces/${ws}/traces`, token),
       api(`/workspaces/${ws}/datasets`, token),
@@ -81,8 +82,9 @@ export default function Home() {
       api(`/workspaces/${ws}/reviews`, token),
       api(`/workspaces/${ws}/api-keys`, token).catch(() => []),
       api(`/workspaces/${ws}/members`, token).catch(() => []),
+      api(`/workspaces/${ws}/analytics`, token).catch(() => null),
     ]);
-    setOverview(ov); setTraces(tr); setDatasets(ds); setRuns(rn);
+    setOverview(ov); setAnalytics(an); setTraces(tr); setDatasets(ds); setRuns(rn);
     setReviews(rv); setKeys(ky); setMembers(mb);
     if (ds.length && !selectedDataset) setSelectedDataset(ds[0].id);
     if (rn.length >= 2) { setRunA(rn[rn.length - 1].id); setRunB(rn[0].id); }
@@ -229,7 +231,7 @@ export default function Home() {
               {view === "overview" && "Trace health, eval quality and review backlog at a glance."}
               {view === "traces" && "Every agent run: input, output, tools, latency, tokens, cost."}
               {view === "datasets" && "Golden cases with expected behaviour and checks."}
-              {view === "runs" && "Deterministic checks + mock judge (labelled, no paid key)."}
+              {view === "runs" && "Deterministic checks + judge (mock labelled, or external Gemini/Groq free-tier via env key)."}
               {view === "compare" && "Regression diff between two runs on the same dataset."}
               {view === "review" && "Human judgement on failed cases."}
               {view === "keys" && "Hashed at rest, shown once, revocable."}
@@ -262,6 +264,24 @@ export default function Home() {
                 <span>latest eval pass rate{overview.latest_run ? ` (${overview.latest_run.agent_version})` : ""}</span>
               </div>
             </div>
+            {analytics && (
+              <div className="panel">
+                <h2>Cost &amp; latency analytics</h2>
+                <div className="grid">
+                  <div className="card stat"><b>{analytics.traces.overall.p50_latency_ms}ms</b><span>p50 trace latency</span></div>
+                  <div className="card stat"><b>{analytics.traces.overall.p95_latency_ms}ms</b><span>p95 trace latency</span></div>
+                  <div className="card stat"><b>{analytics.traces.overall.total_tokens}</b><span>tokens tracked</span></div>
+                  <div className="card stat"><b>{money(analytics.traces.overall.avg_cost_usd)}</b><span>avg cost / trace</span></div>
+                  <div className="card stat"><b>{pct(analytics.traces.overall.error_rate)}</b><span>trace error rate</span></div>
+                </div>
+                <table><thead><tr><th>Agent version</th><th>Traces</th><th>p95</th><th>Tokens</th><th>Cost</th></tr></thead>
+                  <tbody>{Object.entries(analytics.traces.by_agent_version).map(([k, v]: [string, any]) => (
+                    <tr key={k}><td>{k}</td><td>{v.count}</td><td>{v.p95_latency_ms}ms</td>
+                      <td>{v.total_tokens}</td><td>{money(v.total_cost_usd)}</td></tr>))}
+                  </tbody></table>
+                <p className="muted small">Eval cost tracked: {money(analytics.eval_runs.total_eval_cost_usd)} across {analytics.eval_runs.completed_runs} completed runs.</p>
+              </div>
+            )}
             <div className="panel">
               <h2>Demo flow</h2>
               <p className="muted">1. Run eval <b>v1</b> (intentional failures) → 2. Run eval <b>v2</b> →
@@ -387,7 +407,7 @@ export default function Home() {
                 <table><thead><tr><th>Result</th><th>Output</th><th>Checks</th><th>Judge</th></tr></thead>
                   <tbody>{(selectedRun.results || []).map((r: Any) => (
                     <tr key={r.id}>
-                      <td><span className={`pill ${r.passed ? "ok" : "bad"}`}>{r.passed ? "pass" : "fail"}</span></td>
+                      <td><span className={`pill ${r.passed ? "ok" : "bad"}`}>{r.passed ? "pass" : "fail"}</span>{(r.failure_categories || []).map((c: string) => <div key={c} className="muted small">{c}</div>)}</td>
                       <td>{r.output}</td>
                       <td className="small">{r.check_results.map((c: Any, i: number) => (
                         <div key={i}>{c.passed ? "✓" : "✗"} {c.type}: {c.detail}</div>))}</td>

@@ -35,9 +35,18 @@ Every tenant-owned row carries `workspace_id`; every query is scoped by it.
   drift between demo and production. Run status and errors are persisted on the run row;
   failures are surfaced, never swallowed.
 - **Checks before judge**: deterministic checks (exact/contains/regex/JSON/latency/cost) are
-  cheap, reproducible and explainable. The judge is an interface: `mock` mode is keyword
-  overlap and labelled everywhere; a real provider plugs into `mock_judge`'s signature
-  `(output, expected) -> (score, note)` behind env config. No paid key is required.
+  cheap, reproducible and explainable. Judge modes: `mock` = keyword overlap, labelled
+  everywhere; `external` = Gemini/Groq free-tier via env (`JUDGE_PROVIDER`, key, `JUDGE_MODEL`)
+  with labelled mock fallback on missing key/provider error, so runs never hard-fail on a judge.
+- **Judge calibration before trust**: 16 hand-labelled cases (incl. paraphrase and
+  keyword-stuffing hard cases) measure agreement/precision/recall/confusion. Mock judge:
+  75% agreement — reported, not hidden. Re-run with `mode=external` to calibrate a real judge.
+- **CI eval gate**: golden-set pass rate + calibration agreement thresholds in
+  `backend/scripts/eval_gate.py`, wired into GitHub Actions; a regression fails the build.
+- **Failure taxonomy**: every failed check maps to a category (content/format/latency/cost/
+  unsupported/empty/low-judge); per-run report exports as JSON or Markdown.
+- **Analytics + export**: p50/p95 latency, tokens, cost and error rate per agent version;
+  traces export as OpenTelemetry-shaped JSON for Langfuse/OTel-style backends, no paid account.
 - **Demo agent**: rule-based football scout, deterministic, with intentional v1 failures
   (vague answer, invalid JSON, unsupported claim, slow latency) that v2 fixes. This makes
   regression compare demonstrable offline and reproducible in tests.
@@ -60,6 +69,7 @@ Every tenant-owned row carries `workspace_id`; every query is scoped by it.
 
 - Rate limiter and JWT are single-instance friendly; horizontal scaling needs Redis counters
   and shared secret management (already env-based).
-- Mock judge is not semantic; real judge quality depends on the provider plugged in.
+- Mock judge is not semantic (75% calibration agreement); real judge quality depends on the
+  provider/model plugged in and must be re-calibrated per model change.
 - Trace search is substring `ILIKE`, not full-text/vector search.
 - No pagination cursors yet (limit-capped lists); fine at demo scale.

@@ -12,6 +12,7 @@ import json
 import os
 import statistics
 import time
+from concurrent.futures import ThreadPoolExecutor
 import urllib.error
 import urllib.request
 
@@ -33,7 +34,7 @@ def judge_config() -> dict:
     # gemini-2.0-flash was retired (free-tier quota zeroed / 404 in 2026);
     # default to a current free-tier Flash model, overridable via JUDGE_MODEL.
     model = os.environ.get("JUDGE_MODEL", "").strip() or (
-        "gemini-3.6-flash" if provider == "gemini" else "llama-3.3-70b-versatile")
+        "gemini-3.5-flash-lite" if provider == "gemini" else "llama-3.3-70b-versatile")
     return {"provider": provider, "model": model, "key_present": bool(key), "_key": key}
 
 
@@ -86,7 +87,8 @@ def _call_provider(cfg: dict, prompt: str, timeout: float = 30.0) -> str:
                f"{cfg['model']}:generateContent")
         body = {"contents": [{"parts": [{"text": prompt}]}],
                 "generationConfig": {"temperature": 0,
-                                     "responseMimeType": "application/json"}}
+                                     "responseMimeType": "application/json",
+                                     "maxOutputTokens": 256}}
         headers = {"Content-Type": "application/json", "x-goog-api-key": cfg["_key"]}
         data = _post_json("gemini", url, body, headers, timeout)
         candidates = data.get("candidates") or []
@@ -163,8 +165,15 @@ CALIBRATION_CASES = [
 def calibration_report(mode: str = "mock", threshold: float = 0.5) -> dict:
     tp = fp = tn = fn = 0
     rows = []
-    for case in CALIBRATION_CASES:
-        score, note = judge(case["output"], case["expected"], mode)
+    # External judge calls run concurrently (order preserved) so a 16-case
+    # calibration finishes well inside free-tier HTTP request timeouts.
+    if mode == "external":
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            verdicts = list(pool.map(
+                lambda c: judge(c["output"], c["expected"], mode), CALIBRATION_CASES))
+    else:
+        verdicts = [judge(c["output"], c["expected"], mode) for c in CALIBRATION_CASES]
+    for case, (score, note) in zip(CALIBRATION_CASES, verdicts):
         judge_pass = score >= threshold
         human = case["human_pass"]
         tp += judge_pass and human

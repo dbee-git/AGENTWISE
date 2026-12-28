@@ -254,7 +254,7 @@ def test_external_judge_default_model_and_error_surfacing(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key-not-real")
     monkeypatch.delenv("JUDGE_MODEL", raising=False)
     monkeypatch.delenv("JUDGE_API_KEY", raising=False)
-    assert llmops.judge_config()["model"] == "gemini-3.6-flash"
+    assert llmops.judge_config()["model"] == "gemini-3.5-flash-lite"
 
     def fake_urlopen(req, timeout=None):
         body = io.BytesIO(b'{"error":{"code":404,"message":"model not found","status":"NOT_FOUND"}}')

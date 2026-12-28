@@ -102,3 +102,26 @@ th{font-size:10.5px;letter-spacing:.09em}
 .main{padding:36px 40px 72px}
 .sub{font-size:16px}
 input,select,textarea{border-radius:8px;padding:11px 13px}
+
+/* Layout redesign: top bar shell, editorial grid, no sidebar template */
+body{background:
+  linear-gradient(#ffffff08 1px,transparent 1px),
+  linear-gradient(90deg,#ffffff08 1px,transparent 1px),
+  radial-gradient(1000px 520px at 85% -10%,#2e1a5e 0,transparent 60%),var(--bg);
+  background-size:56px 56px,56px 56px,auto,auto}
+.shell{display:block;min-height:100vh}
+.sidebar{position:sticky;top:0;z-index:20;height:auto;flex-direction:row;flex-wrap:wrap;align-items:center;
+  gap:6px;padding:14px 28px;border-right:0;border-bottom:1px solid var(--line);
+  background:#0a0a18e8;backdrop-filter:blur(14px)}
+.logo{margin:0 18px 0 0}
+.tagline{display:none}
+.navbtn{width:auto;padding:8px 14px;border:1px solid transparent}
+.navbtn:hover{border-color:var(--line)}
+.navbtn.active{background:linear-gradient(135deg,#8b5cf633,#06b6d433);border-color:#8b5cf666;color:#fff}
+.sidefoot{margin:0 0 0 auto;border:0;padding:0;display:flex;align-items:center;gap:12px}
+.main{max-width:1240px;padding:44px 40px 80px}
+.topbar{border-bottom:1px solid var(--line);padding-bottom:26px;margin-bottom:30px}
+.card,.panel,.feature{background:linear-gradient(160deg,#1a1a33,#10101f);box-shadow:0 18px 40px #00000055}
+.grid{grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:18px}
+.hero{max-width:1180px;padding:96px 28px}
+@media(max-width:900px){.sidebar{padding:12px 16px}.sidefoot{display:none}.main{padding:28px 18px 56px}}

@@ -10,9 +10,11 @@ Built by Thiphees Priyan R as a production-style full-stack AI platform.
 > demo data with intentional v1 failures. There are no fake customers and no invented metrics.
 > The "mock judge" is keyword overlap, not an LLM, and is labelled as such everywhere it appears.
 > A real judge (Gemini/Groq free tier) plugs in via env vars; without a key it falls back to
-> the labelled mock. Mock-judge calibration vs hand labels: **75% agreement (12/16)** on the
-> built-in calibration set, including hard paraphrase/keyword-stuffing cases it gets wrong —
-> that gap is exactly why calibration is measured before trusting any judge.
+> the labelled mock. Calibration vs hand labels on the built-in 16-case set (hard
+> paraphrase/keyword-stuffing cases included): mock judge **75% agreement (12/16)**;
+> real Gemini judge (`gemini-3.5-flash-lite`, verified live 28 Dec 2026, no fallback)
+> **100% agreement (16/16, TP10 FP0 TN6 FN0)**. Small synthetic set — that gap is exactly
+> why calibration is measured before trusting any judge.
 
 ## Features
 

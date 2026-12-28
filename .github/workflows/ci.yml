@@ -15,6 +15,8 @@ jobs:
       - run: pip install -r backend/requirements-dev.txt
       - run: python -m pytest tests -q
         working-directory: backend
+      - name: Eval gate (golden set pass rate + judge calibration)
+        run: python backend/scripts/eval_gate.py
   frontend:
     runs-on: ubuntu-latest
     steps:
